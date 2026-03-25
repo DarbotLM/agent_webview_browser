@@ -2,11 +2,6 @@ const WORD_REGEX = /^[^//][^.]*$/;
 const VALID_URI_REGEX = /^[-:.&#+()[\]$'*;@~!,?%=\/\w]+$/; // Will check that only RFC3986 allowed characters are included
 const SCHEMED_URI_REGEX = /^\w+:.+$/;
 
-let settings = {
-    scriptsEnabled: true,
-    blockPopups: true
-};
-
 const messageHandler = event => {
     var message = event.data.message;
     var args = event.data.args;
@@ -16,6 +11,7 @@ const messageHandler = event => {
             if (isValidTabId(args.tabId)) {
                 const tab = tabs.get(args.tabId);
                 let previousURI = tab.uri;
+                tab.isReady = true;
 
                 // Update the tab state
                 tab.uri = args.uri;
@@ -57,7 +53,9 @@ const messageHandler = event => {
         case commands.MG_NAV_STARTING:
             if (isValidTabId(args.tabId)) {
                 // Update the tab state
-                tabs.get(args.tabId).isLoading = true;
+                const tab = tabs.get(args.tabId);
+                tab.isReady = true;
+                tab.isLoading = true;
 
                 // If the tab is active, update the controls UI
                 if (args.tabId == activeTabId) {
@@ -68,7 +66,9 @@ const messageHandler = event => {
         case commands.MG_NAV_COMPLETED:
             if (isValidTabId(args.tabId)) {
                 // Update tab state
-                tabs.get(args.tabId).isLoading = false;
+                const tab = tabs.get(args.tabId);
+                tab.isReady = true;
+                tab.isLoading = false;
 
                 // If the tab is active, update the controls UI
                 if (args.tabId == activeTabId) {
@@ -79,6 +79,7 @@ const messageHandler = event => {
         case commands.MG_UPDATE_TAB:
             if (isValidTabId(args.tabId)) {
                 const tab = tabs.get(args.tabId);
+                tab.isReady = true;
                 const tabElement = document.getElementById(`tab-${args.tabId}`);
 
                 if (!tabElement) {
@@ -103,7 +104,7 @@ const messageHandler = event => {
         case commands.MG_OPTIONS_LOST_FOCUS:
             let optionsButton = document.getElementById('btn-options');
             if (optionsButton) {
-                if (optionsButton.className = 'btn-active') {
+                if (optionsButton.className === 'btn-active') {
                     toggleOptionsDropdown();
                 }
             }
@@ -111,6 +112,7 @@ const messageHandler = event => {
         case commands.MG_SECURITY_UPDATE:
             if (isValidTabId(args.tabId)) {
                 const tab = tabs.get(args.tabId);
+                tab.isReady = true;
                 tab.securityState = args.state;
 
                 if (args.tabId == activeTabId) {
@@ -120,6 +122,7 @@ const messageHandler = event => {
             break;
         case commands.MG_UPDATE_FAVICON:
             if (isValidTabId(args.tabId)) {
+                tabs.get(args.tabId).isReady = true;
                 updateFaviconURI(args.tabId, args.uri);
             }
             break;
@@ -142,12 +145,6 @@ const messageHandler = event => {
         case commands.MG_REMOVE_FAVORITE:
             removeFavorite(args.uri);
             break;
-        case commands.MG_GET_SETTINGS:
-            if (isValidTabId(args.tabId)) {
-                args.settings = settings;
-                window.chrome.webview.postMessage(event.data);
-            }
-            break;
         case commands.MG_GET_HISTORY:
             if (isValidTabId(args.tabId)) {
                 getHistoryItems(args.from, args.count, (payload) => {
@@ -157,15 +154,31 @@ const messageHandler = event => {
             }
             break;
         case commands.MG_REMOVE_HISTORY_ITEM:
+            invalidateHistoryReferences(args.id);
             removeHistoryItem(args.id);
             break;
         case commands.MG_CLEAR_HISTORY:
+            resetAllHistoryReferences();
             clearHistory();
             break;
         default:
             console.log(`Received unexpected message: ${JSON.stringify(event.data)}`);
     }
 };
+
+function resetAllHistoryReferences() {
+    tabs.forEach(tab => {
+        tab.historyItemId = INVALID_HISTORY_ID;
+    });
+}
+
+function invalidateHistoryReferences(historyItemId) {
+    tabs.forEach(tab => {
+        if (tab.historyItemId === historyItemId) {
+            tab.historyItemId = INVALID_HISTORY_ID;
+        }
+    });
+}
 
 function processAddressBarInput() {
     var text = document.querySelector('#address-field').value;
@@ -182,6 +195,7 @@ function tryNavigate(text) {
             case 'https:':
             case 'file:':
             case 'ftp:':
+            case 'browser:':
                 // Allowed protocol, navigate
                 navigateActiveTab(uriParser.href, false);
                 break;
@@ -207,6 +221,10 @@ function tryNavigate(text) {
 }
 
 function navigateActiveTab(uri, isSearch) {
+    if (!isTabReady(activeTabId)) {
+        return;
+    }
+
     var message = {
         message: commands.MG_NAVIGATE,
         args: {
@@ -219,6 +237,10 @@ function navigateActiveTab(uri, isSearch) {
 }
 
 function reloadActiveTabContent() {
+    if (!isTabReady(activeTabId)) {
+        return;
+    }
+
     var message = {
         message: commands.MG_RELOAD,
         args: {}
@@ -598,6 +620,10 @@ function refreshTabs() {
 }
 
 function toggleFavorite() {
+    if (!isTabReady(activeTabId)) {
+        return;
+    }
+
     activeTab = tabs.get(activeTabId);
     if (activeTab.isFavorite) {
         removeFavorite(activeTab.uri, () => {

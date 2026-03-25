@@ -29,6 +29,7 @@ function createNewTab(shouldBeActive) {
         uri: '',
         uriToShow: '',
         favicon: 'img/favicon.png',
+        isReady: false,
         isFavorite: false,
         isLoading: false,
         canGoBack: false,
@@ -42,6 +43,10 @@ function createNewTab(shouldBeActive) {
     if (shouldBeActive) {
         switchToTab(tabId, false);
     }
+}
+
+function isTabReady(tabId) {
+    return isValidTabId(tabId) && !!tabs.get(tabId).isReady;
 }
 
 function switchToTab(id, updateOnHost) {

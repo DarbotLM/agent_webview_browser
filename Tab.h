@@ -13,11 +13,16 @@ public:
     Microsoft::WRL::ComPtr<ICoreWebView2> m_contentWebView;
     Microsoft::WRL::ComPtr<ICoreWebView2DevToolsProtocolEventReceiver> m_securityStateChangedReceiver;
 
-    static std::unique_ptr<Tab> CreateNewTab(HWND hWnd, ICoreWebView2Environment* env, size_t id, bool shouldBeActive);
+    static std::unique_ptr<Tab> CreateNewTab(HWND hWnd, size_t id);
+    HRESULT Init(ICoreWebView2Environment* env, bool shouldBeActive);
     HRESULT ResizeWebView();
+    bool IsInitialized() const;
+    bool ShouldActivateWhenReady() const;
+    void SetActivateWhenReady(bool shouldActivate);
 protected:
     HWND m_parentHWnd = nullptr;
     size_t m_tabId = INVALID_TAB_ID;
+    bool m_activateWhenReady = false;
     EventRegistrationToken m_historyUpdateForwarderToken = {};
     EventRegistrationToken m_uriUpdateForwarderToken = {};
     EventRegistrationToken m_navStartingToken = {};
@@ -26,6 +31,5 @@ protected:
     EventRegistrationToken m_messageBrokerToken = {};  // Message broker for browser pages loaded in a tab
     Microsoft::WRL::ComPtr<ICoreWebView2WebMessageReceivedEventHandler> m_messageBroker;
 
-    HRESULT Init(ICoreWebView2Environment* env, bool shouldBeActive);
     void SetMessageBroker();
 };

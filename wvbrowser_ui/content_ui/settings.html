@@ -6,6 +6,16 @@
         <link rel="stylesheet" type="text/css" href="settings.css">
     </head>
     <body>
+        <div id="overlay" class="hidden">
+            <div id="prompt-box">
+                <span class="prompt-title">Import Microsoft Edge data?</span>
+                <span class="prompt-text">This requests administrator approval, closes WebView2Browser, imports the local Edge profile and workspace state into the WebView2 profile, and then restarts the app.</span>
+                <div id="prompt-options">
+                    <div class="prompt-btn" id="prompt-false">Cancel</div>
+                    <div class="prompt-btn" id="prompt-true">Approve</div>
+                </div>
+            </div>
+        </div>
         <h1 class="main-title">Settings</h1>
         <div class="page-content">
             <button class="settings-entry" id="entry-cache">
@@ -28,23 +38,13 @@
                     </div>
                 </div>
             </button>
-            <button class="settings-entry" id="entry-script">
+            <button class="settings-entry" id="entry-import-edge">
                 <div class="entry">
                     <div class="entry-name">
-                        <span>Toggle JavaScript</span>
+                        <span>Import Microsoft Edge data</span>
                     </div>
                     <div class="entry-value">
-                        <span></span>
-                    </div>
-                </div>
-            </button>
-            <button class="settings-entry" id="entry-popups">
-                <div class="entry">
-                    <div class="entry-name">
-                        <span>Block pop-ups</span>
-                    </div>
-                    <div class="entry-value">
-                        <span></span>
+                        <span>Admin approval</span>
                     </div>
                 </div>
             </button>

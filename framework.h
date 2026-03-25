@@ -7,7 +7,6 @@
 #include "targetver.h"
 #define WIN32_LEAN_AND_MEAN  // Exclude rarely-used stuff from Windows headers
 // Windows Header Files
-#include <atlstr.h>
 #include <strsafe.h>
 #include <wil/result.h>
 #include <wil/com.h>
@@ -59,3 +58,4 @@
 #define MG_GET_HISTORY 26
 #define MG_REMOVE_HISTORY_ITEM 27
 #define MG_CLEAR_HISTORY 28
+#define MG_IMPORT_EDGE_DATA 29

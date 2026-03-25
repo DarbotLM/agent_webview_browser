@@ -1,12 +1,12 @@
 .settings-entry {
     display: block;
-    height: 48px;
+    min-height: 56px;
     width: 100%;
-    max-width: 500px;
+    max-width: 820px;
 
     background: none;
     border: none;
-    padding: 4px 0;
+    padding: 0;
 	font: inherit;
 	cursor: pointer;
 }
@@ -15,15 +15,94 @@
     display: none;
 }
 
+#overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    height: 100%;
+    width: 100%;
+    background-color: rgba(0, 0, 0, 0.45);
+}
+
+#overlay.hidden {
+    display: none;
+}
+
+#prompt-box {
+    display: flex;
+    box-sizing: border-box;
+    flex-direction: column;
+    gap: 12px;
+    position: fixed;
+    left: calc(50% - 180px);
+    top: calc(50% - 105px);
+    width: 360px;
+    min-height: 210px;
+    padding: 20px;
+    border: 1px solid var(--page-border-strong);
+    border-radius: 12px;
+    background-color: var(--page-surface);
+    color: var(--page-text);
+    box-shadow: var(--page-shadow);
+}
+
+#prompt-options {
+    flex: 1;
+    display: flex;
+    justify-content: flex-end;
+    align-items: flex-end;
+    user-select: none;
+}
+
+.prompt-title {
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.prompt-text {
+    color: var(--page-text-secondary);
+    line-height: 20px;
+}
+
+.prompt-btn {
+    flex: 1;
+    flex-grow: 0;
+    cursor: pointer;
+    font-family: "Segoe UI", Arial, sans-serif;
+    display: inline-block;
+    padding: 6px 14px;
+    font-size: 14px;
+    line-height: 20px;
+    border-radius: 8px;
+    font-weight: 500;
+    border: 1px solid transparent;
+}
+
+#prompt-true {
+    background-color: var(--page-border-strong);
+    color: white;
+}
+
+#prompt-false {
+    background-color: rgba(255, 255, 255, 0.06);
+    border-color: var(--page-border);
+    color: var(--page-text-secondary);
+    margin-right: 8px;
+}
+
 .entry {
     display: block;
     height: 100%;
     text-align: left;
-    border-radius: 5px;
+    border: 1px solid var(--page-border);
+    border-radius: 12px;
+    background-color: rgba(17, 17, 34, 0.94);
+    box-shadow: var(--page-shadow);
 }
 
 .entry:hover {
-    background-color: rgb(220, 220, 220);
+    border-color: var(--page-border-strong);
+    background-color: rgba(26, 26, 53, 0.96);
 }
 
 .entry:focus {
@@ -42,7 +121,8 @@
 }
 
 .entry-name {
-    padding-left: 10px;
+    padding-left: 16px;
+    color: var(--page-text);
 }
 
 .entry-value {
@@ -50,5 +130,5 @@
     vertical-align: middle;
     margin: 0 15px;
     font-size: 0.8em;
-    color: gray;
+    color: var(--page-text-muted);
 }

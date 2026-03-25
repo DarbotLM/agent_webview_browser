@@ -1,7 +1,30 @@
+:root {
+    --widget-bg: #0c0c0c;
+    --widget-surface: #10101a;
+    --widget-surface-elevated: #16162a;
+    --widget-surface-accent: #1a1a35;
+    --widget-border: #333355;
+    --widget-border-strong: #5b5fc7;
+    --widget-text: #e8e8e8;
+    --widget-text-secondary: #b7b7d6;
+    --widget-text-muted: #8f8faf;
+    --widget-light-surface: #d8dcef;
+    --widget-light-surface-hover: #e9edfb;
+    --widget-light-border: #afb6d5;
+    --widget-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+}
+
 html, body {
     margin: 0;
     border: none;
     padding: 0;
+    width: 100%;
+    overflow: hidden;
+    color: var(--widget-text);
+    font-family: "Segoe UI", Arial, sans-serif;
+    background:
+        linear-gradient(180deg, rgba(91, 95, 199, 0.18) 0%, rgba(91, 95, 199, 0) 26%),
+        linear-gradient(180deg, var(--widget-surface-elevated) 0%, var(--widget-surface) 100%);
 }
 
 p {
@@ -9,5 +32,6 @@ p {
 }
 
 * {
+    box-sizing: border-box;
     user-select: none;
 }

@@ -15,12 +15,15 @@ public:
     static const int c_optionsDropdownWidth = 200;
 
     static ATOM RegisterClass(_In_ HINSTANCE hInstance);
+    static BrowserWindow* GetFromWindow(HWND hWnd);
     static LRESULT CALLBACK WndProcStatic(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
     LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
 
     static BOOL LaunchWindow(_In_ HINSTANCE hInstance, _In_ int nCmdShow);
     static std::wstring GetAppDataDirectory();
     std::wstring GetFullPathFor(LPCWSTR relativePath);
+    Tab* GetTab(size_t tabId);
+    Tab* GetActiveTab();
     HRESULT HandleTabURIUpdate(size_t tabId, ICoreWebView2* webview);
     HRESULT HandleTabHistoryUpdate(size_t tabId, ICoreWebView2* webview);
     HRESULT HandleTabNavStarting(size_t tabId, ICoreWebView2* webview);
@@ -55,6 +58,7 @@ protected:
     EventRegistrationToken m_optionsZoomToken = {};
     EventRegistrationToken m_lostOptionsFocus = {};  // Token for the lost focus handler in options WebView
     Microsoft::WRL::ComPtr<ICoreWebView2WebMessageReceivedEventHandler> m_uiMessageBroker;
+    bool m_isClosing = false;
 
     BOOL InitInstance(HINSTANCE hInstance, int nCmdShow);
     HRESULT InitUIWebViews();
@@ -64,11 +68,17 @@ protected:
     HRESULT ClearControlsCache();
     HRESULT ClearContentCookies();
     HRESULT ClearControlsCookies();
+    HRESULT ImportEdgeUserData(size_t tabId, ICoreWebView2* webview);
 
     void SetUIMessageBroker();
     HRESULT ResizeUIWebViews();
     void UpdateMinWindowSize();
     HRESULT PostJsonToWebView(web::json::value jsonObj, ICoreWebView2* webview);
     HRESULT SwitchToTab(size_t tabId);
+    HRESULT CloseTab(size_t tabId);
     std::wstring GetFilePathAsURI(std::wstring fullPath);
+    std::wstring GetEdgeUserDataDirectory();
+    std::wstring GetContentUserDataDirectory();
+    std::wstring GetModulePath();
+    HRESULT LaunchElevatedEdgeImport(const std::wstring& sourceRoot, const std::wstring& targetRoot);
 };

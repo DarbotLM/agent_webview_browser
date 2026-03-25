@@ -46,7 +46,7 @@ function addHistoryItem(item, callback) {
 }
 
 function updateHistoryItem(id, item, callback) {
-    if (!id) {
+    if (id == INVALID_HISTORY_ID || id === undefined || id === null) {
         return;
     }
 
@@ -56,6 +56,12 @@ function updateHistoryItem(id, item, callback) {
         let storedItemRequest = historyStore.get(id);
         storedItemRequest.onsuccess = function(event) {
             let storedItem = event.target.result;
+            if (!storedItem) {
+                if (callback) {
+                    callback();
+                }
+                return;
+            }
             item.timestamp = storedItem.timestamp;
 
             let updateRequest = historyStore.put(item, id);

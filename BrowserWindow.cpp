@@ -3,14 +3,118 @@
 // found in the LICENSE file.
 
 #include "BrowserWindow.h"
+#include <dwmapi.h>
 #include "shlobj.h"
+#include <fstream>
+#include <shellapi.h>
 #include <Urlmon.h>
+#pragma comment(lib, "dwmapi.lib")
 #pragma comment (lib, "Urlmon.lib")
 
 using namespace Microsoft::WRL;
 
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+
+#ifndef DWMWA_BORDER_COLOR
+#define DWMWA_BORDER_COLOR 34
+#endif
+
+#ifndef DWMWA_CAPTION_COLOR
+#define DWMWA_CAPTION_COLOR 35
+#endif
+
+#ifndef DWMWA_TEXT_COLOR
+#define DWMWA_TEXT_COLOR 36
+#endif
+
+namespace
+{
+    std::wstring EscapePowerShellSingleQuotedString(const std::wstring& value)
+    {
+        std::wstring escaped;
+        escaped.reserve(value.size() + 2);
+        escaped.push_back(L'\'');
+
+        for (wchar_t ch : value)
+        {
+            if (ch == L'\'')
+            {
+                escaped.append(L"''");
+            }
+            else
+            {
+                escaped.push_back(ch);
+            }
+        }
+
+        escaped.push_back(L'\'');
+        return escaped;
+    }
+
+    std::wstring GetTempScriptPath()
+    {
+        WCHAR tempPath[MAX_PATH] = {};
+        WCHAR tempFile[MAX_PATH] = {};
+
+        if (GetTempPathW(MAX_PATH, tempPath) == 0)
+        {
+            return L"";
+        }
+
+        if (GetTempFileNameW(tempPath, L"WVB", 0, tempFile) == 0)
+        {
+            return L"";
+        }
+
+        std::wstring scriptPath(tempFile);
+        DeleteFileW(scriptPath.c_str());
+        scriptPath.append(L".ps1");
+        return scriptPath;
+    }
+
+    void ApplyWidgetWindowTheme(HWND hWnd)
+    {
+        const BOOL enableDarkMode = TRUE;
+        if (FAILED(DwmSetWindowAttribute(hWnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &enableDarkMode, sizeof(enableDarkMode))))
+        {
+            OutputDebugString(L"Failed to enable immersive dark mode.\n");
+        }
+
+        const COLORREF captionColor = RGB(16, 16, 26);
+        const COLORREF textColor = RGB(232, 232, 232);
+        const COLORREF borderColor = RGB(51, 51, 85);
+
+        if (FAILED(DwmSetWindowAttribute(hWnd, DWMWA_CAPTION_COLOR, &captionColor, sizeof(captionColor))))
+        {
+            OutputDebugString(L"Failed to set caption color.\n");
+        }
+
+        if (FAILED(DwmSetWindowAttribute(hWnd, DWMWA_TEXT_COLOR, &textColor, sizeof(textColor))))
+        {
+            OutputDebugString(L"Failed to set caption text color.\n");
+        }
+
+        if (FAILED(DwmSetWindowAttribute(hWnd, DWMWA_BORDER_COLOR, &borderColor, sizeof(borderColor))))
+        {
+            OutputDebugString(L"Failed to set border color.\n");
+        }
+    }
+}
+
 WCHAR BrowserWindow::s_windowClass[] = { 0 };
 WCHAR BrowserWindow::s_title[] = { 0 };
+
+BrowserWindow* BrowserWindow::GetFromWindow(HWND hWnd)
+{
+    if (hWnd == nullptr)
+    {
+        return nullptr;
+    }
+
+    return reinterpret_cast<BrowserWindow*>(GetWindowLongPtr(hWnd, GWLP_USERDATA));
+}
 
 //
 //  FUNCTION: RegisterClass()
@@ -32,7 +136,7 @@ ATOM BrowserWindow::RegisterClass(_In_ HINSTANCE hInstance)
     wcex.hInstance = hInstance;
     wcex.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_WEBVIEWBROWSERAPP));
     wcex.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wcex.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wcex.hbrBackground = reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
     wcex.lpszMenuName = MAKEINTRESOURCEW(IDC_WEBVIEWBROWSERAPP);
     wcex.lpszClassName = s_windowClass;
     wcex.hIconSm = LoadIcon(wcex.hInstance, MAKEINTRESOURCE(IDI_SMALL));
@@ -54,7 +158,7 @@ LRESULT CALLBACK BrowserWindow::WndProcStatic(HWND hWnd, UINT message, WPARAM wP
 {
     // Get the ptr to the BrowserWindow instance who created this hWnd.
     // The pointer was set when the hWnd was created during InitInstance.
-    BrowserWindow* browser_window = reinterpret_cast<BrowserWindow*>(GetWindowLongPtr(hWnd, GWLP_USERDATA));
+    BrowserWindow* browser_window = GetFromWindow(hWnd);
     if (browser_window != nullptr)
     {
         return browser_window->WndProc(hWnd, message, wParam, lParam);  // Forward message to instance-aware WndProc
@@ -94,19 +198,20 @@ LRESULT CALLBACK BrowserWindow::WndProc(HWND hWnd, UINT message, WPARAM wParam, 
     case WM_SIZE:
     {
         ResizeUIWebViews();
-        if (m_tabs.find(m_activeTabId) != m_tabs.end())
+        Tab* activeTab = GetActiveTab();
+        if (activeTab != nullptr)
         {
-            m_tabs.at(m_activeTabId)->ResizeWebView();
+            activeTab->ResizeWebView();
         }
     }
     break;
     case WM_CLOSE:
     {
-        web::json::value jsonObj = web::json::value::parse(L"{}");
-        jsonObj[L"message"] = web::json::value(MG_CLOSE_WINDOW);
-        jsonObj[L"args"] = web::json::value::parse(L"{}");
-
-        CheckFailure(PostJsonToWebView(jsonObj, m_controlsWebView.Get()), L"Try again.");
+        if (!m_isClosing)
+        {
+            m_isClosing = true;
+            DestroyWindow(hWnd);
+        }
     }
     break;
     case WM_NCDESTROY:
@@ -114,6 +219,7 @@ LRESULT CALLBACK BrowserWindow::WndProc(HWND hWnd, UINT message, WPARAM wParam, 
         SetWindowLongPtr(hWnd, GWLP_USERDATA, NULL);
         delete this;
         PostQuitMessage(0);
+        return 0;
     }
     case WM_PAINT:
     {
@@ -160,8 +266,6 @@ BOOL BrowserWindow::InitInstance(HINSTANCE hInstance, int nCmdShow)
     m_hInst = hInstance; // Store app instance handle
     LoadStringW(m_hInst, IDS_APP_TITLE, s_title, MAX_LOADSTRING);
 
-    SetUIMessageBroker();
-
     m_hWnd = CreateWindowW(s_windowClass, s_title, WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, 0, CW_USEDEFAULT, 0, nullptr, nullptr, m_hInst, nullptr);
 
@@ -170,8 +274,11 @@ BOOL BrowserWindow::InitInstance(HINSTANCE hInstance, int nCmdShow)
         return FALSE;
     }
 
+    ApplyWidgetWindowTheme(m_hWnd);
+
     // Make the BrowserWindow instance ptr available through the hWnd
     SetWindowLongPtr(m_hWnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    SetUIMessageBroker();
 
     UpdateMinWindowSize();
     ShowWindow(m_hWnd, nCmdShow);
@@ -188,12 +295,18 @@ BOOL BrowserWindow::InitInstance(HINSTANCE hInstance, int nCmdShow)
     // tabs when it's ready.
     HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(nullptr, userDataDirectory.c_str(),
         nullptr, Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
-            [this](HRESULT result, ICoreWebView2Environment* env) -> HRESULT
+            [hWnd = m_hWnd](HRESULT result, ICoreWebView2Environment* env) -> HRESULT
     {
         RETURN_IF_FAILED(result);
 
-        m_contentEnv = env;
-        HRESULT hr = InitUIWebViews();
+        BrowserWindow* browserWindow = GetFromWindow(hWnd);
+        if (browserWindow == nullptr)
+        {
+            return S_OK;
+        }
+
+        browserWindow->m_contentEnv = env;
+        HRESULT hr = browserWindow->InitUIWebViews();
 
         if (!SUCCEEDED(hr))
         {
@@ -222,13 +335,19 @@ HRESULT BrowserWindow::InitUIWebViews()
     // used to isolate the browser UI from web content requested by the user.
     return CreateCoreWebView2EnvironmentWithOptions(nullptr, browserDataDirectory.c_str(),
         nullptr, Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
-            [this](HRESULT result, ICoreWebView2Environment* env) -> HRESULT
+            [hWnd = m_hWnd](HRESULT result, ICoreWebView2Environment* env) -> HRESULT
     {
         // Environment is ready, create the WebView
-        m_uiEnv = env;
+        BrowserWindow* browserWindow = GetFromWindow(hWnd);
+        if (browserWindow == nullptr)
+        {
+            return S_OK;
+        }
 
-        RETURN_IF_FAILED(CreateBrowserControlsWebView());
-        RETURN_IF_FAILED(CreateBrowserOptionsWebView());
+        browserWindow->m_uiEnv = env;
+
+        RETURN_IF_FAILED(browserWindow->CreateBrowserControlsWebView());
+        RETURN_IF_FAILED(browserWindow->CreateBrowserOptionsWebView());
 
         return S_OK;
     }).Get());
@@ -237,34 +356,41 @@ HRESULT BrowserWindow::InitUIWebViews()
 HRESULT BrowserWindow::CreateBrowserControlsWebView()
 {
     return m_uiEnv->CreateCoreWebView2Controller(m_hWnd, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-        [this](HRESULT result, ICoreWebView2Controller* host) -> HRESULT
+        [hWnd = m_hWnd](HRESULT result, ICoreWebView2Controller* host) -> HRESULT
     {
         if (!SUCCEEDED(result))
         {
             OutputDebugString(L"Controls WebView creation failed\n");
             return result;
         }
+
+        BrowserWindow* browserWindow = GetFromWindow(hWnd);
+        if (browserWindow == nullptr)
+        {
+            return S_OK;
+        }
+
         // WebView created
-        m_controlsController = host;
-        CheckFailure(m_controlsController->get_CoreWebView2(&m_controlsWebView), L"");
+        browserWindow->m_controlsController = host;
+        CheckFailure(browserWindow->m_controlsController->get_CoreWebView2(&browserWindow->m_controlsWebView), L"");
 
         wil::com_ptr<ICoreWebView2Settings> settings;
-        RETURN_IF_FAILED(m_controlsWebView->get_Settings(&settings));
+        RETURN_IF_FAILED(browserWindow->m_controlsWebView->get_Settings(&settings));
         RETURN_IF_FAILED(settings->put_AreDevToolsEnabled(FALSE));
 
-        RETURN_IF_FAILED(m_controlsController->add_ZoomFactorChanged(Callback<ICoreWebView2ZoomFactorChangedEventHandler>(
+        RETURN_IF_FAILED(browserWindow->m_controlsController->add_ZoomFactorChanged(Callback<ICoreWebView2ZoomFactorChangedEventHandler>(
             [](ICoreWebView2Controller* host, IUnknown* args) -> HRESULT
         {
             host->put_ZoomFactor(1.0);
             return S_OK;
         }
-        ).Get(), &m_controlsZoomToken));
+        ).Get(), &browserWindow->m_controlsZoomToken));
 
-        RETURN_IF_FAILED(m_controlsWebView->add_WebMessageReceived(m_uiMessageBroker.Get(), &m_controlsUIMessageBrokerToken));
-        RETURN_IF_FAILED(ResizeUIWebViews());
+        RETURN_IF_FAILED(browserWindow->m_controlsWebView->add_WebMessageReceived(browserWindow->m_uiMessageBroker.Get(), &browserWindow->m_controlsUIMessageBrokerToken));
+        RETURN_IF_FAILED(browserWindow->ResizeUIWebViews());
 
-        std::wstring controlsPath = GetFullPathFor(L"wvbrowser_ui\\controls_ui\\default.html");
-        RETURN_IF_FAILED(m_controlsWebView->Navigate(controlsPath.c_str()));
+        std::wstring controlsPath = browserWindow->GetFullPathFor(L"wvbrowser_ui\\controls_ui\\default.html");
+        RETURN_IF_FAILED(browserWindow->m_controlsWebView->Navigate(controlsPath.c_str()));
 
         return S_OK;
     }).Get());
@@ -273,50 +399,63 @@ HRESULT BrowserWindow::CreateBrowserControlsWebView()
 HRESULT BrowserWindow::CreateBrowserOptionsWebView()
 {
     return m_uiEnv->CreateCoreWebView2Controller(m_hWnd, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-        [this](HRESULT result, ICoreWebView2Controller* host) -> HRESULT
+        [hWnd = m_hWnd](HRESULT result, ICoreWebView2Controller* host) -> HRESULT
     {
         if (!SUCCEEDED(result))
         {
             OutputDebugString(L"Options WebView creation failed\n");
             return result;
         }
+
+        BrowserWindow* browserWindow = GetFromWindow(hWnd);
+        if (browserWindow == nullptr)
+        {
+            return S_OK;
+        }
+
         // WebView created
-        m_optionsController = host;
-        CheckFailure(m_optionsController->get_CoreWebView2(&m_optionsWebView), L"");
+        browserWindow->m_optionsController = host;
+        CheckFailure(browserWindow->m_optionsController->get_CoreWebView2(&browserWindow->m_optionsWebView), L"");
 
         wil::com_ptr<ICoreWebView2Settings> settings;
-        RETURN_IF_FAILED(m_optionsWebView->get_Settings(&settings));
+        RETURN_IF_FAILED(browserWindow->m_optionsWebView->get_Settings(&settings));
         RETURN_IF_FAILED(settings->put_AreDevToolsEnabled(FALSE));
 
-        RETURN_IF_FAILED(m_optionsController->add_ZoomFactorChanged(Callback<ICoreWebView2ZoomFactorChangedEventHandler>(
+        RETURN_IF_FAILED(browserWindow->m_optionsController->add_ZoomFactorChanged(Callback<ICoreWebView2ZoomFactorChangedEventHandler>(
             [](ICoreWebView2Controller* host, IUnknown* args) -> HRESULT
         {
             host->put_ZoomFactor(1.0);
             return S_OK;
         }
-        ).Get(), &m_optionsZoomToken));
+        ).Get(), &browserWindow->m_optionsZoomToken));
 
         // Hide by default
-        RETURN_IF_FAILED(m_optionsController->put_IsVisible(FALSE));
-        RETURN_IF_FAILED(m_optionsWebView->add_WebMessageReceived(m_uiMessageBroker.Get(), &m_optionsUIMessageBrokerToken));
+        RETURN_IF_FAILED(browserWindow->m_optionsController->put_IsVisible(FALSE));
+        RETURN_IF_FAILED(browserWindow->m_optionsWebView->add_WebMessageReceived(browserWindow->m_uiMessageBroker.Get(), &browserWindow->m_optionsUIMessageBrokerToken));
 
         // Hide menu when focus is lost
-        RETURN_IF_FAILED(m_optionsController->add_LostFocus(Callback<ICoreWebView2FocusChangedEventHandler>(
-            [this](ICoreWebView2Controller* sender, IUnknown* args) -> HRESULT
+        RETURN_IF_FAILED(browserWindow->m_optionsController->add_LostFocus(Callback<ICoreWebView2FocusChangedEventHandler>(
+            [hWnd](ICoreWebView2Controller* sender, IUnknown* args) -> HRESULT
         {
+            BrowserWindow* browserWindow = GetFromWindow(hWnd);
+            if (browserWindow == nullptr)
+            {
+                return S_OK;
+            }
+
             web::json::value jsonObj = web::json::value::parse(L"{}");
             jsonObj[L"message"] = web::json::value(MG_OPTIONS_LOST_FOCUS);
             jsonObj[L"args"] = web::json::value::parse(L"{}");
 
-            PostJsonToWebView(jsonObj, m_controlsWebView.Get());
+            browserWindow->PostJsonToWebView(jsonObj, browserWindow->m_controlsWebView.Get());
 
             return S_OK;
-        }).Get(), &m_lostOptionsFocus));
+        }).Get(), &browserWindow->m_lostOptionsFocus));
 
-        RETURN_IF_FAILED(ResizeUIWebViews());
+        RETURN_IF_FAILED(browserWindow->ResizeUIWebViews());
 
-        std::wstring optionsPath = GetFullPathFor(L"wvbrowser_ui\\controls_ui\\options.html");
-        RETURN_IF_FAILED(m_optionsWebView->Navigate(optionsPath.c_str()));
+        std::wstring optionsPath = browserWindow->GetFullPathFor(L"wvbrowser_ui\\controls_ui\\options.html");
+        RETURN_IF_FAILED(browserWindow->m_optionsWebView->Navigate(optionsPath.c_str()));
 
         return S_OK;
     }).Get());
@@ -326,9 +465,16 @@ HRESULT BrowserWindow::CreateBrowserOptionsWebView()
 // Lambda is used to capture the instance while satisfying Microsoft::WRL::Callback<T>()
 void BrowserWindow::SetUIMessageBroker()
 {
+    HWND hWnd = m_hWnd;
     m_uiMessageBroker = Callback<ICoreWebView2WebMessageReceivedEventHandler>(
-        [this](ICoreWebView2* webview, ICoreWebView2WebMessageReceivedEventArgs* eventArgs) -> HRESULT
+        [hWnd](ICoreWebView2* webview, ICoreWebView2WebMessageReceivedEventArgs* eventArgs) -> HRESULT
     {
+        BrowserWindow* browserWindow = GetFromWindow(hWnd);
+        if (browserWindow == nullptr || browserWindow->m_isClosing)
+        {
+            return S_OK;
+        }
+
         wil::unique_cotaskmem_string jsonString;
         CheckFailure(eventArgs->get_WebMessageAsJson(&jsonString), L"");  // Get the message from the UI WebView as JSON formatted string
         web::json::value jsonObj = web::json::value::parse(jsonString.get());
@@ -354,22 +500,35 @@ void BrowserWindow::SetUIMessageBroker()
         {
             size_t id = args.at(L"tabId").as_number().to_uint32();
             bool shouldBeActive = args.at(L"active").as_bool();
-            std::unique_ptr<Tab> newTab = Tab::CreateNewTab(m_hWnd, m_contentEnv.Get(), id, shouldBeActive);
+            std::unique_ptr<Tab> newTab = Tab::CreateNewTab(browserWindow->m_hWnd, id);
 
-            std::map<size_t, std::unique_ptr<Tab>>::iterator it = m_tabs.find(id);
-            if (it == m_tabs.end())
+            std::map<size_t, std::unique_ptr<Tab>>::iterator it = browserWindow->m_tabs.find(id);
+            if (it == browserWindow->m_tabs.end())
             {
-                m_tabs.insert(std::pair<size_t,std::unique_ptr<Tab>>(id, std::move(newTab)));
+                browserWindow->m_tabs.insert(std::pair<size_t,std::unique_ptr<Tab>>(id, std::move(newTab)));
             }
             else
             {
-                m_tabs.at(id)->m_contentController->Close();
-                it->second = std::move(newTab);
+                browserWindow->CloseTab(id);
+                browserWindow->m_tabs.insert(std::pair<size_t,std::unique_ptr<Tab>>(id, std::move(newTab)));
+            }
+
+            Tab* createdTab = browserWindow->GetTab(id);
+            if (createdTab != nullptr)
+            {
+                createdTab->SetActivateWhenReady(shouldBeActive);
+                CheckFailure(createdTab->Init(browserWindow->m_contentEnv.Get(), shouldBeActive), L"Couldn't create tab.");
             }
         }
         break;
         case MG_NAVIGATE:
         {
+            Tab* activeTab = browserWindow->GetActiveTab();
+            if (activeTab == nullptr || activeTab->m_contentWebView == nullptr)
+            {
+                return S_OK;
+            }
+
             std::wstring uri(args.at(L"uri").as_string());
             std::wstring browserScheme(L"browser://");
 
@@ -384,73 +543,109 @@ void BrowserWindow::SetUIMessageBroker()
                     std::wstring filePath(L"wvbrowser_ui\\content_ui\\");
                     filePath.append(path);
                     filePath.append(L".html");
-                    std::wstring fullPath = GetFullPathFor(filePath.c_str());
-                    CheckFailure(m_tabs.at(m_activeTabId)->m_contentWebView->Navigate(fullPath.c_str()), L"Can't navigate to browser page.");
+                    std::wstring fullPath = browserWindow->GetFullPathFor(filePath.c_str());
+                    CheckFailure(activeTab->m_contentWebView->Navigate(fullPath.c_str()), L"Can't navigate to browser page.");
                 }
                 else
                 {
                     OutputDebugString(L"Requested unknown browser page\n");
                 }
             }
-            else if (!SUCCEEDED(m_tabs.at(m_activeTabId)->m_contentWebView->Navigate(uri.c_str())))
+            else if (!SUCCEEDED(activeTab->m_contentWebView->Navigate(uri.c_str())))
             {
-                CheckFailure(m_tabs.at(m_activeTabId)->m_contentWebView->Navigate(args.at(L"encodedSearchURI").as_string().c_str()), L"Can't navigate to requested page.");
+                CheckFailure(activeTab->m_contentWebView->Navigate(args.at(L"encodedSearchURI").as_string().c_str()), L"Can't navigate to requested page.");
             }
         }
         break;
         case MG_GO_FORWARD:
         {
-            CheckFailure(m_tabs.at(m_activeTabId)->m_contentWebView->GoForward(), L"");
+            Tab* activeTab = browserWindow->GetActiveTab();
+            if (activeTab != nullptr)
+            {
+                CheckFailure(activeTab->m_contentWebView->GoForward(), L"");
+            }
         }
         break;
         case MG_GO_BACK:
         {
-            CheckFailure(m_tabs.at(m_activeTabId)->m_contentWebView->GoBack(), L"");
+            Tab* activeTab = browserWindow->GetActiveTab();
+            if (activeTab != nullptr)
+            {
+                CheckFailure(activeTab->m_contentWebView->GoBack(), L"");
+            }
         }
         break;
         case MG_RELOAD:
         {
-            CheckFailure(m_tabs.at(m_activeTabId)->m_contentWebView->Reload(), L"");
+            Tab* activeTab = browserWindow->GetActiveTab();
+            if (activeTab != nullptr)
+            {
+                CheckFailure(activeTab->m_contentWebView->Reload(), L"");
+            }
         }
         break;
         case MG_CANCEL:
         {
-            CheckFailure(m_tabs.at(m_activeTabId)->m_contentWebView->CallDevToolsProtocolMethod(L"Page.stopLoading", L"{}", nullptr), L"");
+            Tab* activeTab = browserWindow->GetActiveTab();
+            if (activeTab != nullptr)
+            {
+                CheckFailure(activeTab->m_contentWebView->CallDevToolsProtocolMethod(L"Page.stopLoading", L"{}", nullptr), L"");
+            }
         }
         break;
         case MG_SWITCH_TAB:
         {
             size_t tabId = args.at(L"tabId").as_number().to_uint32();
 
-            SwitchToTab(tabId);
+            Tab* tab = browserWindow->GetTab(tabId);
+            if (tab != nullptr && !tab->IsInitialized())
+            {
+                tab->SetActivateWhenReady(true);
+                return S_OK;
+            }
+
+            browserWindow->SwitchToTab(tabId);
         }
         break;
         case MG_CLOSE_TAB:
         {
             size_t id = args.at(L"tabId").as_number().to_uint32();
-            m_tabs.at(id)->m_contentController->Close();
-            m_tabs.erase(id);
+            browserWindow->CloseTab(id);
         }
         break;
         case MG_CLOSE_WINDOW:
         {
-            DestroyWindow(m_hWnd);
+            if (!browserWindow->m_isClosing)
+            {
+                browserWindow->m_isClosing = true;
+                DestroyWindow(browserWindow->m_hWnd);
+            }
         }
         break;
         case MG_SHOW_OPTIONS:
         {
-            CheckFailure(m_optionsController->put_IsVisible(TRUE), L"");
-            m_optionsController->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            if (browserWindow->m_optionsController != nullptr)
+            {
+                CheckFailure(browserWindow->m_optionsController->put_IsVisible(TRUE), L"");
+                browserWindow->m_optionsController->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            }
         }
         break;
         case MG_HIDE_OPTIONS:
         {
-            CheckFailure(m_optionsController->put_IsVisible(FALSE), L"Something went wrong when trying to close the options dropdown.");
+            if (browserWindow->m_optionsController != nullptr)
+            {
+                CheckFailure(browserWindow->m_optionsController->put_IsVisible(FALSE), L"Something went wrong when trying to close the options dropdown.");
+            }
         }
         break;
         case MG_OPTION_SELECTED:
         {
-            m_tabs.at(m_activeTabId)->m_contentController->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            Tab* activeTab = browserWindow->GetActiveTab();
+            if (activeTab != nullptr)
+            {
+                activeTab->m_contentController->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            }
         }
         break;
         case MG_GET_FAVORITES:
@@ -461,7 +656,11 @@ void BrowserWindow::SetUIMessageBroker()
             size_t tabId = args.at(L"tabId").as_number().to_uint32();
             jsonObj[L"args"].erase(L"tabId");
 
-            CheckFailure(PostJsonToWebView(jsonObj, m_tabs.at(tabId)->m_contentWebView.Get()), L"Requesting history failed.");
+            Tab* tab = browserWindow->GetTab(tabId);
+            if (tab != nullptr)
+            {
+                CheckFailure(browserWindow->PostJsonToWebView(jsonObj, tab->m_contentWebView.Get()), L"Requesting history failed.");
+            }
         }
         break;
         default:
@@ -477,18 +676,23 @@ void BrowserWindow::SetUIMessageBroker()
 
 HRESULT BrowserWindow::SwitchToTab(size_t tabId)
 {
+    Tab* tab = GetTab(tabId);
+    if (tab == nullptr || !tab->IsInitialized())
+    {
+        return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+    }
+
     size_t previousActiveTab = m_activeTabId;
 
-    RETURN_IF_FAILED(m_tabs.at(tabId)->ResizeWebView());
-    RETURN_IF_FAILED(m_tabs.at(tabId)->m_contentController->put_IsVisible(TRUE));
+    RETURN_IF_FAILED(tab->ResizeWebView());
+    RETURN_IF_FAILED(tab->m_contentController->put_IsVisible(TRUE));
     m_activeTabId = tabId;
 
     if (previousActiveTab != INVALID_TAB_ID && previousActiveTab != m_activeTabId) {
-        auto previousTabIterator = m_tabs.find(previousActiveTab);
-        if (previousTabIterator != m_tabs.end() && previousTabIterator->second &&
-            previousTabIterator->second->m_contentController)
+        Tab* previousTab = GetTab(previousActiveTab);
+        if (previousTab != nullptr && previousTab->m_contentController)
         {
-            auto hr = m_tabs.at(previousActiveTab)->m_contentController->put_IsVisible(FALSE);
+            auto hr = previousTab->m_contentController->put_IsVisible(FALSE);
             if (hr == HRESULT_FROM_WIN32(ERROR_INVALID_STATE)) {
                 web::json::value jsonObj = web::json::value::parse(L"{}");
                 jsonObj[L"message"] = web::json::value(MG_CLOSE_TAB);
@@ -496,6 +700,8 @@ HRESULT BrowserWindow::SwitchToTab(size_t tabId)
                 jsonObj[L"args"][L"tabId"] = web::json::value::number(previousActiveTab);
 
                 PostJsonToWebView(jsonObj, m_controlsWebView.Get());
+                CloseTab(previousActiveTab);
+                return S_OK;
             }
             RETURN_IF_FAILED(hr);
         }
@@ -574,6 +780,12 @@ HRESULT BrowserWindow::HandleTabNavStarting(size_t tabId, ICoreWebView2* webview
 
 HRESULT BrowserWindow::HandleTabNavCompleted(size_t tabId, ICoreWebView2* webview, ICoreWebView2NavigationCompletedEventArgs* args)
 {
+    BOOL navigationSucceeded = FALSE;
+    if (FAILED(args->get_IsSuccess(&navigationSucceeded)))
+    {
+        navigationSucceeded = FALSE;
+    }
+
     std::wstring getTitleScript(
         // Look for a title tag
         L"(() => {"
@@ -631,46 +843,57 @@ HRESULT BrowserWindow::HandleTabNavCompleted(size_t tabId, ICoreWebView2* webvie
         L"})();"
     );
 
-    CheckFailure(webview->ExecuteScript(getTitleScript.c_str(), Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
-        [this, tabId](HRESULT error, PCWSTR result) -> HRESULT
+    if (navigationSucceeded)
     {
-        RETURN_IF_FAILED(error);
+        CheckFailure(webview->ExecuteScript(getTitleScript.c_str(), Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+            [hWnd = m_hWnd, tabId](HRESULT error, PCWSTR result) -> HRESULT
+        {
+            RETURN_IF_FAILED(error);
 
-        web::json::value jsonObj = web::json::value::parse(L"{}");
-        jsonObj[L"message"] = web::json::value(MG_UPDATE_TAB);
-        jsonObj[L"args"] = web::json::value::parse(L"{}");
-        jsonObj[L"args"][L"title"] = web::json::value::parse(result);
-        jsonObj[L"args"][L"tabId"] = web::json::value::number(tabId);
+            BrowserWindow* browserWindow = GetFromWindow(hWnd);
+            if (browserWindow == nullptr || browserWindow->GetTab(tabId) == nullptr)
+            {
+                return S_OK;
+            }
 
-        CheckFailure(PostJsonToWebView(jsonObj, m_controlsWebView.Get()), L"Can't update title.");
-        return S_OK;
-    }).Get()), L"Can't update title.");
+            web::json::value jsonObj = web::json::value::parse(L"{}");
+            jsonObj[L"message"] = web::json::value(MG_UPDATE_TAB);
+            jsonObj[L"args"] = web::json::value::parse(L"{}");
+            jsonObj[L"args"][L"title"] = web::json::value::parse(result);
+            jsonObj[L"args"][L"tabId"] = web::json::value::number(tabId);
 
-    CheckFailure(webview->ExecuteScript(getFaviconURI.c_str(), Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
-        [this, tabId](HRESULT error, PCWSTR result) -> HRESULT
-    {
-        RETURN_IF_FAILED(error);
+            CheckFailure(browserWindow->PostJsonToWebView(jsonObj, browserWindow->m_controlsWebView.Get()), L"Can't update title.");
+            return S_OK;
+        }).Get()), L"Can't update title.");
 
-        web::json::value jsonObj = web::json::value::parse(L"{}");
-        jsonObj[L"message"] = web::json::value(MG_UPDATE_FAVICON);
-        jsonObj[L"args"] = web::json::value::parse(L"{}");
-        jsonObj[L"args"][L"uri"] = web::json::value::parse(result);
-        jsonObj[L"args"][L"tabId"] = web::json::value::number(tabId);
+        CheckFailure(webview->ExecuteScript(getFaviconURI.c_str(), Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+            [hWnd = m_hWnd, tabId](HRESULT error, PCWSTR result) -> HRESULT
+        {
+            RETURN_IF_FAILED(error);
 
-        CheckFailure(PostJsonToWebView(jsonObj, m_controlsWebView.Get()), L"Can't update favicon.");
-        return S_OK;
-    }).Get()), L"Can't update favicon");
+            BrowserWindow* browserWindow = GetFromWindow(hWnd);
+            if (browserWindow == nullptr || browserWindow->GetTab(tabId) == nullptr)
+            {
+                return S_OK;
+            }
+
+            web::json::value jsonObj = web::json::value::parse(L"{}");
+            jsonObj[L"message"] = web::json::value(MG_UPDATE_FAVICON);
+            jsonObj[L"args"] = web::json::value::parse(L"{}");
+            jsonObj[L"args"][L"uri"] = web::json::value::parse(result);
+            jsonObj[L"args"][L"tabId"] = web::json::value::number(tabId);
+
+            CheckFailure(browserWindow->PostJsonToWebView(jsonObj, browserWindow->m_controlsWebView.Get()), L"Can't update favicon.");
+            return S_OK;
+        }).Get()), L"Can't update favicon");
+    }
 
     web::json::value jsonObj = web::json::value::parse(L"{}");
     jsonObj[L"message"] = web::json::value(MG_NAV_COMPLETED);
     jsonObj[L"args"] = web::json::value::parse(L"{}");
     jsonObj[L"args"][L"tabId"] = web::json::value::number(tabId);
 
-    BOOL navigationSucceeded = FALSE;
-    if (SUCCEEDED(args->get_IsSuccess(&navigationSucceeded)))
-    {
-        jsonObj[L"args"][L"isError"] = web::json::value::boolean(!navigationSucceeded);
-    }
+    jsonObj[L"args"][L"isError"] = web::json::value::boolean(!navigationSucceeded);
 
     return PostJsonToWebView(jsonObj, m_controlsWebView.Get());
 }
@@ -692,8 +915,10 @@ HRESULT BrowserWindow::HandleTabSecurityUpdate(size_t tabId, ICoreWebView2* webv
 
 void BrowserWindow::HandleTabCreated(size_t tabId, bool shouldBeActive)
 {
-    if (shouldBeActive)
+    Tab* tab = GetTab(tabId);
+    if (tab != nullptr && (shouldBeActive || tab->ShouldActivateWhenReady()))
     {
+        tab->SetActivateWhenReady(false);
         CheckFailure(SwitchToTab(tabId), L"");
     }
 }
@@ -757,7 +982,11 @@ HRESULT BrowserWindow::HandleTabMessageReceived(size_t tabId, ICoreWebView2* web
                 jsonObj[L"args"][L"controls"] = web::json::value::boolean(true);
             }
 
-            CheckFailure(PostJsonToWebView(jsonObj, m_tabs.at(tabId)->m_contentWebView.Get()), L"");
+            Tab* tab = GetTab(tabId);
+            if (tab != nullptr)
+            {
+                CheckFailure(PostJsonToWebView(jsonObj, tab->m_contentWebView.Get()), L"");
+            }
         }
     }
     break;
@@ -781,7 +1010,20 @@ HRESULT BrowserWindow::HandleTabMessageReceived(size_t tabId, ICoreWebView2* web
                 jsonObj[L"args"][L"controls"] = web::json::value::boolean(true);
             }
 
-            CheckFailure(PostJsonToWebView(jsonObj, m_tabs.at(tabId)->m_contentWebView.Get()), L"");
+            Tab* tab = GetTab(tabId);
+            if (tab != nullptr)
+            {
+                CheckFailure(PostJsonToWebView(jsonObj, tab->m_contentWebView.Get()), L"");
+            }
+        }
+    }
+    break;
+    case MG_IMPORT_EDGE_DATA:
+    {
+        std::wstring fileURI = GetFilePathAsURI(GetFullPathFor(L"wvbrowser_ui\\content_ui\\settings.html"));
+        if (fileURI.compare(uri.get()) == 0)
+        {
+            return ImportEdgeUserData(tabId, webview);
         }
     }
     break;
@@ -810,7 +1052,13 @@ HRESULT BrowserWindow::HandleTabMessageReceived(size_t tabId, ICoreWebView2* web
 
 HRESULT BrowserWindow::ClearContentCache()
 {
-    return m_tabs.at(m_activeTabId)->m_contentWebView->CallDevToolsProtocolMethod(L"Network.clearBrowserCache", L"{}", nullptr);
+    Tab* activeTab = GetActiveTab();
+    if (activeTab == nullptr)
+    {
+        return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+    }
+
+    return activeTab->m_contentWebView->CallDevToolsProtocolMethod(L"Network.clearBrowserCache", L"{}", nullptr);
 }
 
 HRESULT BrowserWindow::ClearControlsCache()
@@ -820,7 +1068,13 @@ HRESULT BrowserWindow::ClearControlsCache()
 
 HRESULT BrowserWindow::ClearContentCookies()
 {
-    return m_tabs.at(m_activeTabId)->m_contentWebView->CallDevToolsProtocolMethod(L"Network.clearBrowserCookies", L"{}", nullptr);
+    Tab* activeTab = GetActiveTab();
+    if (activeTab == nullptr)
+    {
+        return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+    }
+
+    return activeTab->m_contentWebView->CallDevToolsProtocolMethod(L"Network.clearBrowserCookies", L"{}", nullptr);
 }
 
 HRESULT BrowserWindow::ClearControlsCookies()
@@ -934,6 +1188,97 @@ std::wstring BrowserWindow::GetFullPathFor(LPCWSTR relativePath)
     return pathName;
 }
 
+std::wstring BrowserWindow::GetEdgeUserDataDirectory()
+{
+    TCHAR path[MAX_PATH] = {};
+    if (!SUCCEEDED(SHGetFolderPath(nullptr, CSIDL_LOCAL_APPDATA, NULL, 0, path)))
+    {
+        return L"";
+    }
+
+    std::wstring edgeDataDirectory(path);
+    edgeDataDirectory.append(L"\\Microsoft\\Edge\\User Data");
+    return edgeDataDirectory;
+}
+
+std::wstring BrowserWindow::GetContentUserDataDirectory()
+{
+    std::wstring userDataDirectory = GetAppDataDirectory();
+    userDataDirectory.append(L"\\User Data\\EBWebView");
+    return userDataDirectory;
+}
+
+std::wstring BrowserWindow::GetModulePath()
+{
+    WCHAR path[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    return std::wstring(path);
+}
+
+HRESULT BrowserWindow::LaunchElevatedEdgeImport(const std::wstring& sourceRoot, const std::wstring& targetRoot)
+{
+    std::wstring scriptPath = GetTempScriptPath();
+    if (scriptPath.empty())
+    {
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+
+    std::wofstream script(scriptPath);
+    if (!script.is_open())
+    {
+        return HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
+    }
+
+    script << L"$ErrorActionPreference = 'Stop'\n";
+    script << L"$sourceRoot = " << EscapePowerShellSingleQuotedString(sourceRoot) << L"\n";
+    script << L"$targetRoot = " << EscapePowerShellSingleQuotedString(targetRoot) << L"\n";
+    script << L"$appExePath = " << EscapePowerShellSingleQuotedString(GetModulePath()) << L"\n";
+    script << L"$appProcessId = " << GetCurrentProcessId() << L"\n";
+    script << L"$targetParent = Split-Path -Path $targetRoot -Parent\n";
+    script << L"$backupRoot = Join-Path $targetParent ('EdgeImportBackup-' + (Get-Date -Format 'yyyyMMddHHmmss'))\n";
+    script << L"Start-Sleep -Milliseconds 500\n";
+    script << L"if (Get-Process -Id $appProcessId -ErrorAction SilentlyContinue) {\n";
+    script << L"    Wait-Process -Id $appProcessId -Timeout 30\n";
+    script << L"}\n";
+    script << L"New-Item -ItemType Directory -Path $targetParent -Force | Out-Null\n";
+    script << L"if (Test-Path $targetRoot) {\n";
+    script << L"    Move-Item -Path $targetRoot -Destination $backupRoot -Force\n";
+    script << L"}\n";
+    script << L"New-Item -ItemType Directory -Path $targetRoot -Force | Out-Null\n";
+    script << L"& robocopy $sourceRoot $targetRoot /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD 'Crashpad' 'ShaderCache' 'GrShaderCache' 'GraphiteDawnCache' 'BrowserMetrics' 'component_crx_cache' /XF 'lockfile' 'LOCK' 'SingletonCookie' 'SingletonLock' 'SingletonSocket' 'chrome_debug.log'\n";
+    script << L"$robocopyExit = $LASTEXITCODE\n";
+    script << L"if ($robocopyExit -gt 7) {\n";
+    script << L"    throw ('Edge import failed with robocopy exit code ' + $robocopyExit)\n";
+    script << L"}\n";
+    script << L"Start-Process -FilePath $appExePath\n";
+    script.close();
+
+    SHELLEXECUTEINFOW executeInfo = {};
+    executeInfo.cbSize = sizeof(executeInfo);
+    executeInfo.fMask = SEE_MASK_NOCLOSEPROCESS;
+    executeInfo.hwnd = m_hWnd;
+    executeInfo.lpVerb = L"runas";
+    executeInfo.lpFile = L"powershell.exe";
+
+    std::wstring parameters = L"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"";
+    parameters.append(scriptPath);
+    parameters.append(L"\"");
+    executeInfo.lpParameters = parameters.c_str();
+    executeInfo.nShow = SW_HIDE;
+
+    if (!ShellExecuteExW(&executeInfo))
+    {
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+
+    if (executeInfo.hProcess != nullptr)
+    {
+        CloseHandle(executeInfo.hProcess);
+    }
+
+    return S_OK;
+}
+
 std::wstring BrowserWindow::GetFilePathAsURI(std::wstring fullPath)
 {
     std::wstring fileURI;
@@ -951,10 +1296,113 @@ std::wstring BrowserWindow::GetFilePathAsURI(std::wstring fullPath)
     return fileURI;
 }
 
+HRESULT BrowserWindow::ImportEdgeUserData(size_t tabId, ICoreWebView2* webview)
+{
+    UNREFERENCED_PARAMETER(tabId);
+
+    if (webview == nullptr)
+    {
+        return E_POINTER;
+    }
+
+    web::json::value response;
+    response[L"message"] = web::json::value::number(MG_IMPORT_EDGE_DATA);
+    response[L"args"] = web::json::value::object();
+    response[L"args"][L"success"] = web::json::value::boolean(false);
+    response[L"args"][L"pendingRestart"] = web::json::value::boolean(false);
+
+    std::wstring sourceRoot = GetEdgeUserDataDirectory();
+    if (sourceRoot.empty() || GetFileAttributesW(sourceRoot.c_str()) == INVALID_FILE_ATTRIBUTES)
+    {
+        response[L"args"][L"message"] = web::json::value::string(L"Microsoft Edge profile data was not found.");
+        PostJsonToWebView(response, webview);
+        return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+    }
+
+    std::wstring targetRoot = GetContentUserDataDirectory();
+    HRESULT hr = LaunchElevatedEdgeImport(sourceRoot, targetRoot);
+    if (!SUCCEEDED(hr))
+    {
+        if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED))
+        {
+            response[L"args"][L"message"] = web::json::value::string(L"Administrator approval was canceled.");
+        }
+        else
+        {
+            response[L"args"][L"message"] = web::json::value::string(L"Could not start the Edge import flow.");
+        }
+
+        PostJsonToWebView(response, webview);
+        return hr;
+    }
+
+    response[L"args"][L"success"] = web::json::value::boolean(true);
+    response[L"args"][L"pendingRestart"] = web::json::value::boolean(true);
+    response[L"args"][L"message"] = web::json::value::string(L"Administrator approval granted. Restarting to import Microsoft Edge data.");
+    PostJsonToWebView(response, webview);
+
+    if (!m_isClosing)
+    {
+        m_isClosing = true;
+        DestroyWindow(m_hWnd);
+    }
+
+    return S_OK;
+}
+
 HRESULT BrowserWindow::PostJsonToWebView(web::json::value jsonObj, ICoreWebView2* webview)
 {
+    if (webview == nullptr)
+    {
+        return E_POINTER;
+    }
+
     utility::stringstream_t stream;
     jsonObj.serialize(stream);
 
     return webview->PostWebMessageAsJson(stream.str().c_str());
+}
+
+Tab* BrowserWindow::GetTab(size_t tabId)
+{
+    auto it = m_tabs.find(tabId);
+    if (it == m_tabs.end() || !it->second)
+    {
+        return nullptr;
+    }
+
+    return it->second.get();
+}
+
+Tab* BrowserWindow::GetActiveTab()
+{
+    Tab* activeTab = GetTab(m_activeTabId);
+    if (activeTab == nullptr || !activeTab->IsInitialized())
+    {
+        return nullptr;
+    }
+
+    return activeTab;
+}
+
+HRESULT BrowserWindow::CloseTab(size_t tabId)
+{
+    auto it = m_tabs.find(tabId);
+    if (it == m_tabs.end() || !it->second)
+    {
+        return S_OK;
+    }
+
+    if (it->second->m_contentController != nullptr)
+    {
+        it->second->m_contentController->Close();
+    }
+
+    m_tabs.erase(it);
+    if (m_activeTabId == tabId)
+    {
+        m_activeTabId = INVALID_TAB_ID;
+    }
+
+    return S_OK;
 }

@@ -1,7 +1,7 @@
 .header-date {
     font-weight: 400;
     font-size: 14px;
-    color: rgb(16, 16, 16);
+    color: var(--page-text-secondary);
     line-height: 20px;
     padding-top: 10px;
     padding-bottom: 4px;
@@ -10,7 +10,7 @@
 
 #btn-clear {
     font-size: 14px;
-    color: rgb(0, 97, 171);
+    color: var(--page-link);
     cursor: pointer;
     line-height: 20px;
 }
@@ -25,7 +25,7 @@
     left: 0;
     height: 100%;
     width: 100%;
-    background-color: rgba(0, 0, 0, 0.2);
+    background-color: rgba(0, 0, 0, 0.45);
 }
 
 #overlay.hidden {
@@ -42,10 +42,11 @@
     width: 260px;
     height: 140px;
     padding: 20px;
-    border-radius: 5px;
-    background-color: white;
-
-    box-shadow: rgba(0, 0, 0, 0.13) 0px 1.6px 20px, rgba(0, 0, 0, 0.11) 0px 0.3px 10px;
+    border: 1px solid var(--page-border-strong);
+    border-radius: 12px;
+    background-color: var(--page-surface);
+    color: var(--page-text);
+    box-shadow: var(--page-shadow);
 }
 
 #prompt-options {
@@ -61,21 +62,29 @@
     flex-grow: 0;
     align-self: flex-end;
     cursor: pointer;
-    font-family: 'system-ui', sans-serif;
+    font-family: "Segoe UI", Arial, sans-serif;
     display: inline-block;
     padding: 2px 7px;
     font-size: 14px;
     line-height: 20px;
-    border-radius: 3px;
+    border-radius: 8px;
     font-weight: 400;
+    border: 1px solid transparent;
+}
+
+.prompt-text {
+    color: var(--page-text);
+    font-size: 14px;
 }
 
 #prompt-true {
-    background-color: rgb(0, 112, 198);
+    background-color: var(--page-border-strong);
     color: white;
 }
 
 #prompt-false {
-    background-color: rgb(210, 210, 210);
+    background-color: rgba(255, 255, 255, 0.06);
+    border-color: var(--page-border);
+    color: var(--page-text-secondary);
     margin-right: 5px;
 }
